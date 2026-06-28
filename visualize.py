@@ -3,15 +3,19 @@ visualize.py
 ------------
 Produce publication-quality figures for the paper.
 
-Figures generated:
-  Fig 1 — Classifier taxonomy breakdown (stacked bar)
-  Fig 2 — BKT convergence curves (P(known) vs. opportunity)
-  Fig 3 — BKT parameter comparison across skills (radar / grouped bar)
-  Fig 4 — Error type distribution in the labeled sample
+Figures generated
+-----------------
+  Fig 1 — Three-layer classifier accuracy (rule-based, 25-item benchmark)
+  Fig 2 — BKT knowledge convergence curves (P(known) vs. opportunity)
+  Fig 3 — Fitted BKT parameters per skill (grouped bar)
+  Fig 4 — Cognitive cause distribution in real student data (Refactory)
+  Fig 5 — Bloom's level × cognitive cause breakdown per question (Refactory)
 
 Usage:
-    python visualize.py                          # reads outputs/results.json
-    python visualize.py --results outputs/results.json --out outputs/
+    python visualize.py
+    python visualize.py --results outputs/results.json \\
+                        --refactory outputs/refactory_results.json \\
+                        --out outputs/
 
 Author: Yanlin Wu
 """
@@ -21,25 +25,23 @@ from __future__ import annotations
 import json
 import os
 import argparse
+from collections import Counter
 from typing import Dict, List, Optional
 
 
 def _require_matplotlib():
     try:
         import matplotlib
-        matplotlib.use("Agg")   # non-interactive backend (safe for scripts)
+        matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         import numpy as np
         return plt, np
     except ImportError:
-        raise ImportError(
-            "matplotlib and numpy are required for visualisations.\n"
-            "Run: pip install matplotlib numpy"
-        )
+        raise ImportError("Run: pip install matplotlib numpy")
 
 
 # ─────────────────────────────────────────────
-# Fig 1 — Classifier breakdown
+# Fig 1 — Classifier accuracy (25-item benchmark)
 # ─────────────────────────────────────────────
 
 def fig_classifier_breakdown(clf_results: dict, out_path: str):
@@ -59,13 +61,17 @@ def fig_classifier_breakdown(clf_results: dict, out_path: str):
 
     fig, ax = plt.subplots(figsize=(7, 4.5))
     bars_correct = ax.bar(x, correct_counts, width, label="Correct", color="#2196F3")
-    bars_wrong   = ax.bar(x, wrong_counts,   width, bottom=correct_counts,
-                          label="Incorrect", color="#EF5350", alpha=0.7)
+    ax.bar(x, wrong_counts, width, bottom=correct_counts,
+           label="Incorrect", color="#EF5350", alpha=0.7)
 
     for bar, c in zip(bars_correct, correct_counts):
         ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() / 2,
                 f"{c}/{len(details)}", ha="center", va="center",
                 color="white", fontweight="bold", fontsize=11)
+
+    for i, c in enumerate(correct_counts):
+        ax.text(x[i], len(details) * 1.08, f"{c/len(details):.0%}",
+                ha="center", va="bottom", fontsize=10, color="#333")
 
     ax.set_xticks(x)
     ax.set_xticklabels(categories, fontsize=11)
@@ -74,12 +80,6 @@ def fig_classifier_breakdown(clf_results: dict, out_path: str):
     ax.set_ylim(0, len(details) * 1.15)
     ax.legend(loc="upper right")
     ax.spines[["top", "right"]].set_visible(False)
-
-    # Accuracy annotation
-    for i, c in enumerate(correct_counts):
-        acc = c / len(details)
-        ax.text(x[i], len(details) * 1.08, f"{acc:.0%}",
-                ha="center", va="bottom", fontsize=10, color="#333")
 
     plt.tight_layout()
     plt.savefig(out_path, dpi=150, bbox_inches="tight")
@@ -95,15 +95,13 @@ def fig_bkt_convergence(conv_results: dict, out_path: str, mastery_threshold: fl
     plt, np = _require_matplotlib()
 
     fig, ax = plt.subplots(figsize=(8, 5))
-
     colors = ["#1565C0", "#2E7D32", "#E65100", "#6A1B9A", "#AD1457"]
+
     for (skill, data), color in zip(conv_results.items(), colors):
         trace = [p for p in data["avg_p_known"] if p is not None]
-        steps = list(range(1, len(trace) + 1))
-        ax.plot(steps, trace, "-o", markersize=4, linewidth=2,
-                label=skill, color=color)
+        ax.plot(range(1, len(trace) + 1), trace, "-o", markersize=4,
+                linewidth=2, label=skill, color=color)
 
-    # Mastery threshold line
     ax.axhline(mastery_threshold, color="gray", linestyle="--", linewidth=1.2,
                label=f"Mastery threshold ({mastery_threshold:.0%})")
 
@@ -121,25 +119,24 @@ def fig_bkt_convergence(conv_results: dict, out_path: str, mastery_threshold: fl
 
 
 # ─────────────────────────────────────────────
-# Fig 3 — BKT parameter comparison (grouped bar)
+# Fig 3 — BKT parameter comparison
 # ─────────────────────────────────────────────
 
 def fig_bkt_parameters(bkt_results: dict, out_path: str):
     plt, np = _require_matplotlib()
 
     skills = list(bkt_results["skills"].keys())
-    param_names = ["p_init", "p_transit", "p_slip", "p_guess"]
+    param_names  = ["p_init", "p_transit", "p_slip", "p_guess"]
     param_labels = ["P(init)", "P(transit)", "P(slip)", "P(guess)"]
     colors = ["#1E88E5", "#43A047", "#FB8C00", "#E53935"]
 
     x = np.arange(len(skills))
-    n_params = len(param_names)
     width = 0.18
 
     fig, ax = plt.subplots(figsize=(10, 5))
     for i, (pname, plabel, color) in enumerate(zip(param_names, param_labels, colors)):
         values = [bkt_results["skills"][s][pname] for s in skills]
-        offset = (i - n_params / 2 + 0.5) * width
+        offset = (i - len(param_names) / 2 + 0.5) * width
         ax.bar(x + offset, values, width, label=plabel, color=color, alpha=0.85)
 
     ax.set_xticks(x)
@@ -157,46 +154,109 @@ def fig_bkt_parameters(bkt_results: dict, out_path: str):
 
 
 # ─────────────────────────────────────────────
-# Fig 4 — Error type distribution
+# Fig 4 — Cognitive cause distribution (Refactory real students)
 # ─────────────────────────────────────────────
 
-def fig_error_distribution(clf_results: dict, out_path: str):
+def fig_refactory_cognitive(refactory_results: list, out_path: str):
+    """
+    Two pie charts from real Refactory student submissions:
+      Left  — cognitive cause distribution
+      Right — surface error distribution
+    Only includes submissions that were actually classified (not skipped).
+    """
     plt, np = _require_matplotlib()
 
-    from collections import Counter
+    classified = [r for r in refactory_results if r.get("cognitive_cause")]
+    cognitive_counts = Counter(r["cognitive_cause"] for r in classified)
+    surface_counts   = Counter(r["surface_error"]   for r in classified)
 
-    # We reconstruct distribution from the ground-truth labels
-    from evaluate import LABELED_SAMPLE
-    surface_counts = Counter(exp_surface for _, exp_surface, _, _ in LABELED_SAMPLE)
-    cognitive_counts = Counter(exp_cognitive for _, _, exp_cognitive, _ in LABELED_SAMPLE)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 5))
+    cog_colors = {
+        "misconception":      "#1565C0",
+        "lack_of_knowledge":  "#2E7D32",
+        "slip":               "#E65100",
+        "overload":           "#6A1B9A",
+        "transfer_error":     "#AD1457",
+    }
+    surf_colors = {
+        "syntax":    "#1565C0",
+        "runtime":   "#2E7D32",
+        "logical":   "#E65100",
+        "semantic":  "#6A1B9A",
+        "type":      "#AD1457",
+        "resource":  "#00838F",
+    }
 
-    # Surface errors
-    labels1 = list(surface_counts.keys())
-    sizes1  = [surface_counts[l] for l in labels1]
-    colors1 = ["#1565C0", "#2E7D32", "#E65100", "#6A1B9A", "#AD1457", "#00838F"]
-    wedges1, texts1, autotexts1 = ax1.pie(
-        sizes1, labels=labels1, autopct="%1.0f%%", colors=colors1[:len(labels1)],
-        startangle=140, pctdistance=0.75
-    )
-    for t in autotexts1:
-        t.set_fontsize(9)
-    ax1.set_title("Surface Error Distribution\n(IEEE 1044-2009)", fontsize=11)
+    def _pie(ax, counts, color_map, title):
+        labels = list(counts.keys())
+        sizes  = [counts[l] for l in labels]
+        colors = [color_map.get(l, "#999") for l in labels]
+        wedges, texts, autotexts = ax.pie(
+            sizes, labels=labels, autopct="%1.0f%%",
+            colors=colors, startangle=140, pctdistance=0.78,
+        )
+        for t in autotexts:
+            t.set_fontsize(9)
+        ax.set_title(title, fontsize=11)
 
-    # Cognitive causes
-    labels2 = list(cognitive_counts.keys())
-    sizes2  = [cognitive_counts[l] for l in labels2]
-    colors2 = ["#F57F17", "#1B5E20", "#880E4F", "#01579B", "#BF360C"]
-    wedges2, texts2, autotexts2 = ax2.pie(
-        sizes2, labels=labels2, autopct="%1.0f%%", colors=colors2[:len(labels2)],
-        startangle=140, pctdistance=0.75
-    )
-    for t in autotexts2:
-        t.set_fontsize(9)
-    ax2.set_title("Cognitive Cause Distribution\n(Zehetmeier 2015)", fontsize=11)
+    _pie(ax1, cognitive_counts, cog_colors,
+         f"Cognitive Cause Distribution\n(Zehetmeier 2015, n={len(classified)})")
+    _pie(ax2, surface_counts,   surf_colors,
+         f"Surface Error Distribution\n(IEEE 1044-2009, n={len(classified)})")
 
-    plt.suptitle("Error Taxonomy Distribution in Labeled Sample (n=25)", fontsize=12, y=1.02)
+    plt.suptitle("Real Student Error Taxonomy — Refactory Dataset (NUS)", fontsize=12, y=1.02)
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"  Saved: {out_path}")
+
+
+# ─────────────────────────────────────────────
+# Fig 5 — Bloom × cognitive cause per question
+# ─────────────────────────────────────────────
+
+def fig_refactory_by_question(refactory_results: list, out_path: str):
+    """
+    Grouped bar chart: for each question, show how many submissions were
+    classified as each cognitive cause. Gives a per-assignment view of
+    where students struggle most.
+    """
+    plt, np = _require_matplotlib()
+
+    classified = [r for r in refactory_results if r.get("cognitive_cause")]
+    questions  = sorted({r["question"] for r in classified})
+    causes     = ["misconception", "lack_of_knowledge", "slip", "overload", "transfer_error"]
+    cause_colors = ["#1565C0", "#2E7D32", "#E65100", "#6A1B9A", "#AD1457"]
+
+    # count[question][cause]
+    count: Dict[str, Counter] = {q: Counter() for q in questions}
+    for r in classified:
+        count[r["question"]][r["cognitive_cause"]] += 1
+
+    x = np.arange(len(questions))
+    n_causes = len(causes)
+    width = 0.14
+
+    fig, ax = plt.subplots(figsize=(11, 5))
+    for i, (cause, color) in enumerate(zip(causes, cause_colors)):
+        values = [count[q][cause] for q in questions]
+        offset = (i - n_causes / 2 + 0.5) * width
+        bars = ax.bar(x + offset, values, width, label=cause, color=color, alpha=0.85)
+        for bar, v in zip(bars, values):
+            if v > 0:
+                ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.3,
+                        str(v), ha="center", va="bottom", fontsize=7, color="#333")
+
+    q_labels = [q.replace("question_", "Q") for q in questions]
+    ax.set_xticks(x)
+    ax.set_xticklabels(q_labels, fontsize=10)
+    ax.set_ylabel("Number of submissions", fontsize=11)
+    ax.set_title("Cognitive Cause Breakdown per Assignment\n(Refactory dataset, real student submissions)",
+                 fontsize=12)
+    ax.legend(loc="upper right", fontsize=9)
+    ax.spines[["top", "right"]].set_visible(False)
+
     plt.tight_layout()
     plt.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close()
@@ -207,13 +267,25 @@ def fig_error_distribution(clf_results: dict, out_path: str):
 # Main runner
 # ─────────────────────────────────────────────
 
-def run(results_path: str = "outputs/results.json", out_dir: str = "outputs"):
+def run(
+    results_path:   str = "outputs/results.json",
+    refactory_path: str = "outputs/refactory_results.json",
+    out_dir:        str = "outputs",
+):
     os.makedirs(out_dir, exist_ok=True)
 
     with open(results_path) as f:
         results = json.load(f)
 
+    refactory_results = []
+    if os.path.exists(refactory_path):
+        with open(refactory_path) as f:
+            refactory_results = json.load(f)
+    else:
+        print(f"  Warning: {refactory_path} not found — skipping Figs 4 & 5")
+
     print("Generating figures …")
+
     fig_classifier_breakdown(
         results["classifier"],
         os.path.join(out_dir, "fig1_classifier_accuracy.png"),
@@ -226,18 +298,23 @@ def run(results_path: str = "outputs/results.json", out_dir: str = "outputs"):
         results["bkt"],
         os.path.join(out_dir, "fig3_bkt_parameters.png"),
     )
-    fig_error_distribution(
-        results["classifier"],
-        os.path.join(out_dir, "fig4_error_distribution.png"),
-    )
+    if refactory_results:
+        fig_refactory_cognitive(
+            refactory_results,
+            os.path.join(out_dir, "fig4_refactory_cognitive.png"),
+        )
+        fig_refactory_by_question(
+            refactory_results,
+            os.path.join(out_dir, "fig5_refactory_by_question.png"),
+        )
+
     print("Done.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate paper figures")
-    parser.add_argument("--results", default="outputs/results.json",
-                        help="Path to results.json from evaluate.py")
-    parser.add_argument("--out", default="outputs",
-                        help="Output directory for figures")
+    parser.add_argument("--results",   default="outputs/results.json")
+    parser.add_argument("--refactory", default="outputs/refactory_results.json")
+    parser.add_argument("--out",       default="outputs")
     args = parser.parse_args()
-    run(results_path=args.results, out_dir=args.out)
+    run(results_path=args.results, refactory_path=args.refactory, out_dir=args.out)
