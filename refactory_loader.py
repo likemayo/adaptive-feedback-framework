@@ -20,12 +20,12 @@ Author: Yanlin Wu
 from __future__ import annotations
 
 import os
-import ast
 import json
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, asdict
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
 
@@ -171,6 +171,52 @@ def execute_submission(sub: RefactorySubmission) -> Tuple[Optional[str], Optiona
 # Classification runner
 # ─────────────────────────────────────────────
 
+def _classify_with_retry(
+    sub:         RefactorySubmission,
+    error_msg:   str,
+    line_num:    Optional[int],
+    backend:     LLMBackend,
+    max_retries: int = 5,
+):
+    """
+    Call classify_with_code with exponential backoff on rate-limit errors.
+
+    Groq's free tier enforces a daily token limit. When it's hit, the API
+    returns HTTP 429. We wait the time Groq specifies in the error message
+    (parsed from 'Please try again in Xm Ys') then retry.
+    """
+    import re as _re
+
+    for attempt in range(max_retries):
+        try:
+            return classify_with_code(
+                student_code=sub.code,
+                error_message=error_msg,
+                line_number=line_num,
+                backend=backend,
+            )
+        except Exception as e:
+            msg = str(e)
+            if "429" in msg or "rate_limit" in msg.lower():
+                # Parse wait time from Groq message e.g. "try again in 8m10.752s"
+                wait = 60  # default fallback
+                m = _re.search(r"try again in (?:(\d+)m)?(?:([\d.]+)s)?", msg)
+                if m:
+                    minutes = int(m.group(1) or 0)
+                    seconds = float(m.group(2) or 0)
+                    wait = minutes * 60 + seconds + 5  # +5s buffer
+
+                if attempt < max_retries - 1:
+                    print(f"rate limit — waiting {wait:.0f}s (attempt {attempt+1}/{max_retries}) ...", end=" ", flush=True)
+                    time.sleep(wait)
+                else:
+                    raise
+            else:
+                raise
+
+    raise RuntimeError("Max retries exceeded")
+
+
 def run_classification(
     backend:          LLMBackend,
     max_per_question: int = 10,
@@ -223,10 +269,10 @@ def run_classification(
         else:
             # Step 2: classify with full code context
             try:
-                classification = classify_with_code(
-                    student_code=sub.code,
-                    error_message=error_msg,
-                    line_number=line_num,
+                classification = _classify_with_retry(
+                    sub=sub,
+                    error_msg=error_msg,
+                    line_num=line_num,
                     backend=backend,
                 )
                 result = {
