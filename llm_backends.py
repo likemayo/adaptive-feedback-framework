@@ -106,7 +106,7 @@ class GroqBackend(LLMBackend):
 
     def __init__(
         self,
-        model: str = "llama-3.1-70b-versatile",
+        model: str = "llama-3.3-70b-versatile",
         api_key: str | None = None,
     ):
         self.model = model
