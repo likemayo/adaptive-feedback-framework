@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c \"import ast, sys; ast.parse(open('$CLAUDE_TOOL_INPUT_PATH').read()); print('✓ syntax ok:', '$CLAUDE_TOOL_INPUT_PATH')\" 2>/dev/null || true"
+          }
+        ]
+      }
+    ]
+  }
+}
